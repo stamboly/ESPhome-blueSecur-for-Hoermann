@@ -1,0 +1,45 @@
+# Hilfskonfiguration zum Ermitteln der BlueSecur-MAC-Adresse.
+#
+# Die Datei einige Minuten laufen lassen und die Logs beobachten:
+#   esphome logs ble_scan.yaml
+#
+# Es werden nur Geräte geloggt, die den BlueSecur-Service bewerben.
+
+esphome:
+  name: bluesecur-scan
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG
+
+api:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: true
+    continuous: true
+  on_ble_advertise:
+    - lambda: |-
+        static const auto target =
+            esphome::esp32_ble_tracker::ESPBTUUID::from_raw(
+                "669a9001-0008-968f-e311-6050405558b3");
+        for (const auto &uuid : x.get_service_uuids()) {
+          if (uuid == target) {
+            uint64_t a = x.address_uint64();
+            ESP_LOGI("bluesecur_scan",
+                     "BlueSecur gefunden: %02X:%02X:%02X:%02X:%02X:%02X, "
+                     "Adresstyp %u (0=public, 1=random), RSSI %d dBm",
+                     (unsigned) ((a >> 40) & 0xFF), (unsigned) ((a >> 32) & 0xFF),
+                     (unsigned) ((a >> 24) & 0xFF), (unsigned) ((a >> 16) & 0xFF),
+                     (unsigned) ((a >> 8) & 0xFF), (unsigned) (a & 0xFF),
+                     (unsigned) x.get_address_type(), x.get_rssi());
+          }
+        }

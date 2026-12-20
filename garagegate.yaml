@@ -1,0 +1,160 @@
+# Beispielkonfiguration für einen Hörmann-Antrieb mit BlueSecur.
+#
+# Diese Datei geht davon aus, dass sie zusammen mit dem Ordner "components"
+# im selben Verzeichnis liegt.  Die eigentlichen Zugangsdaten stehen in
+# secrets.yaml (siehe secrets.yaml.example).
+#
+# Getestet wurde die Konfiguration mit ESPHome 2025.10.4 (ESP32, ESP-IDF).
+# Ein Test gegen einen echten Antrieb war zum Zeitpunkt der Erstellung noch
+# nicht möglich; bitte zuerst die Logs kontrollieren.
+
+substitutions:
+  name: garagentor
+  friendly_name: Garagentor
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  level: INFO
+
+api:
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+# Der Root-Key-Befehl enthält die aktuelle Unix-Zeit.  Ohne Zeit-Synchronisation
+# lehnt der Antrieb den Befehl mit "IMPULS_INVALID_CLOCK" ab.  SNTP benötigt
+# beim Boot Internet; alternativ kann die Zeit von Home Assistant kommen:
+#
+# time:
+#   - platform: homeassistant
+#     id: bluesecur_time
+#     timezone: Europe/Berlin
+time:
+  - platform: sntp
+    id: bluesecur_time
+    timezone: Europe/Berlin
+    update_interval: 1h
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: false
+    # Der Antrieb wird über die feste MAC angesprochen; ein dauerhaft
+    # laufender Scan stört den Verbindungsaufbau auf dem ESP32.
+    continuous: false
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [bluesecur]
+
+ble_client:
+  - mac_address: !secret bluesecur_mac
+    id: drive_ble
+    # Wichtig: nicht dauerhaft verbinden.  Der ESP32 verbindet sich nur für
+    # einen Befehl und trennt danach wieder.
+    auto_connect: false
+
+bluesecur:
+  id: bluesecur_drive
+  ble_client_id: drive_ble
+  key: !secret bluesecur_key
+  root_id: !secret bluesecur_root_id
+  key_type: !secret bluesecur_key_type
+
+  # BlueSecur-Antriebe verwenden normalerweise eine zufällige statische
+  # BLE-Adresse.  Mit "public" schlägt der Verbindungsaufbau mit
+  # GATT-Status 133 / HCI-Grund 0x3E fehl.  Nur bei Bedarf auf "public"
+  # ändern; "rpa_public"/"rpa_random" sind Sonderfälle.
+  address_type: random
+
+  # Für key_type "root" werden die folgenden vier Werte ignoriert.
+  # Für "user" bzw. "otk" müssen sie zu dem Schlüssel passen:
+  user_id: !secret bluesecur_user_id
+  valid_from: !secret bluesecur_valid_from
+  valid_until: !secret bluesecur_valid_until
+  otk_id: !secret bluesecur_otk_id
+
+  status_text_sensor: bluesecur_status
+  last_state_sensor: bluesecur_state
+
+text_sensor:
+  - platform: template
+    id: bluesecur_status
+    name: "BlueSecur Status"
+    icon: mdi:bluetooth
+
+sensor:
+  - platform: template
+    id: bluesecur_state
+    name: "BlueSecur Rohzustand"
+    icon: mdi:information-outline
+    accuracy_decimals: 0
+
+# Die Kanalnamen entsprechen der App für einen SupraMatic 4 (Norm).
+# Bei HET-Antrieben sind Kanal 1/2 Relais 1/2, bei Industrieantrieben
+# haben die Kanäle andere Bedeutungen.  Nur vom Antrieb freigegebene Kanäle
+# werden ausgeführt; ein nicht freigegebener Kanal führt zu einem Fehler.
+button:
+  - platform: template
+    name: "Kanal 1 – Impuls"
+    icon: mdi:gesture-tap-button
+    on_press:
+      - lambda: 'id(bluesecur_drive).send_channel(1);'
+
+  - platform: template
+    name: "Kanal 2 – Licht"
+    icon: mdi:lightbulb
+    on_press:
+      - lambda: 'id(bluesecur_drive).send_channel(2);'
+
+  - platform: template
+    name: "Kanal 3 – Teil-Auf"
+    icon: mdi:garage-variant
+    on_press:
+      - lambda: 'id(bluesecur_drive).send_channel(3);'
+
+  - platform: template
+    name: "Kanal 4 – Auf"
+    icon: mdi:garage-open
+    on_press:
+      - lambda: 'id(bluesecur_drive).send_channel(4);'
+
+  - platform: template
+    name: "Kanal 5 – Zu"
+    icon: mdi:garage
+    on_press:
+      - lambda: 'id(bluesecur_drive).send_channel(5);'
+  - platform: template
+    name: "Kanal 6 – Lüftungsposition"
+    icon: mdi:air-filter
+    on_press:
+      - lambda: 'id(bluesecur_drive).send_channel(6);'
+
+# Optional: Cover-Entität.  Achtung: Der BlueSecur-Kanalbefehl liefert keine
+# verlässliche Torposition.  "optimistic" zeigt deshalb nur den zuletzt
+# gesendeten Befehl an und ist keine Rückmeldung des Antriebs.
+#
+# cover:
+#   - platform: template
+#     name: "Garagentor"
+#     optimistic: true
+#     assumed_state: true
+#     open_action:
+#       - lambda: 'id(bluesecur_drive).send_channel(4);'
+#     close_action:
+#       - lambda: 'id(bluesecur_drive).send_channel(5);'
+#     stop_action:
+#       - lambda: 'id(bluesecur_drive).send_channel(1);'
