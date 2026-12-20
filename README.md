@@ -231,7 +231,7 @@ cloud API or a local SQLite database).
 
 Unten sehen Sie einen Screenshot der Home Assistant Benutzeroberfläche, der die BlueSecur-Steuerungen und -Sensoren zeigt, nachdem der ESP32 installiert und mit Home Assistant verbunden wurde.
 
-![BlueSecur Home Assistant Screenshot]((screenshots/ha-view.png))
+![BlueSecur Home Assistant Screenshot](ha-view.png)
 
 *Das Bild wurde vom Projektmaintainer hochgeladen und zeigt typische Konfigurationen mit Template-Buttons für die Kanäle sowie Sensoren für Torstatus, -position und BLE-Verbindungsstatus.*
 
