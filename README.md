@@ -332,4 +332,4 @@ anderem:
 - Schäden an der Hardware
 - Verlust von Gewährleistungs- oder Garantieansprüchen gegenüber dem Hersteller
   oder Installateur
-- Verlust von Erträgen oder sonstige Folgeschäden
+- Sonstige Folgeschäden
