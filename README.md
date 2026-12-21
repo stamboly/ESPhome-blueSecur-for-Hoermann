@@ -1,90 +1,157 @@
-# ESPHome BlueSecur Component
+# ESPHome BlueSecur Komponente
 
-ESPHome integration for Hörmann BlueSecur / BlueConnect BLE protocol used in
-modern Hörmann garage door drives (SupraMatic 4, Rollmatic 2, SilentDrive 2, etc.).
+ESPHome-Integration für das Hörmann BlueSecur-/BlueConnect-BLE-Protokoll, wie es
+in modernen Hörmann-Garagentorantrieben (SupraMatic 4, Rollmatic 2, SilentDrive 2
+usw.) verwendet wird.
 
-This component implements the authenticated "execute channel" command over BLE.
-It does **not** talk to the Hörmann cloud.
+Die Komponente implementiert den authentifizierten „Kanal ausführen“-Befehl über
+BLE. Sie kommuniziert **nicht** mit der Hörmann-Cloud.
 
-## Overview
+## Überblick
 
-The BlueSecur component connects to a Hörmann drive via BLE and sends
-authenticated channel commands (open, close, stop, lighting, vent positions).
-The protocol uses HMAC-SHA256 for authentication, with the key supplied by
-the user.
+Die BlueSecur-Komponente verbindet sich per BLE mit einem Hörmann-Antrieb und
+sendet authentifizierte Kanalbefehle (Öffnen, Schließen, Stopp, Licht,
+Lüftungsposition). Die Authentifizierung erfolgt über HMAC-SHA256 mit dem vom
+Benutzer bereitgestellten Schlüssel.
 
-### Supported Drives
+### Unterstützte Antriebe
 
 - SupraMatic 4
 - Rollmatic 2
 - SilentDrive 2
 - SupraMatic 4 H4
-- ST560/ST545 (product class 3)
-- HET drives (limited functionality)
+- ST560/ST545 (Produktklasse 3)
+- HET-Antriebe (eingeschränkte Funktion)
 
-### Key Types
+### Schlüsseltypen
 
-- **Root Key (0)**: Most secure, contains root ID. Requires current Unix timestamp.
-- **User Key (1)**: User-supplied, valid from/to dates.
-- **One-Time Key (2)**: Single-use key with OTK ID.
+- **Root-Key (0)**: Sicherster Typ, enthält die Root-ID. Benötigt die aktuelle
+  Unix-Zeit.
+- **User-Key (1)**: Benutzerschlüssel mit Gültigkeitszeitraum.
+- **One-Time-Key (2)**: Einmal-Schlüssel mit OTK-ID.
+
+## Aufbau und Ablageorte – was kommt wohin?
+
+Dieses Projekt besteht aus drei voneinander unabhängigen Teilen. Wichtig ist,
+sie nicht zu verwechseln:
+
+| Teil | Dateien | Ablageort | Zweck |
+|------|---------|-----------|-------|
+| **ESP32-Firmware** | `garagegate.yaml`, `components/bluesecur/` | ESPHome-Konfigurationsordner → per ESPHome **auf den ESP32 flashen** | Läuft auf dem ESP32 und steuert das Tor |
+| **Schlüssel-Extraktion** | `tools/bluesecur_key.py`, `tools/bluesecur_protocol.py` | **PC** (einmalig ausführen) | Schlüssel und MAC ermitteln, Protokoll prüfen |
+| **Home Assistant** | – (keine Datei nötig) | – | Gerät wird automatisch erkannt, Entitäten erscheinen von selbst |
+
+**Kurz gesagt:**
+
+- **Auf den ESP32 geflasht** wird ausschließlich die Firmware, die aus
+  `garagegate.yaml` zusammen mit der Komponente `components/bluesecur/` gebaut
+  wird.
+- **In das Home-Assistant-Verzeichnis kopiert** werden muss **keine** Datei aus
+  diesem Projekt. Nach dem Flashen und Verbinden mit dem WLAN erscheinen die
+  Buttons und Sensoren automatisch über die ESPHome-Integration.
+- Die Python-Skripte unter `tools/` laufen **nur auf dem PC** – weder auf dem
+  ESP32 noch in Home Assistant.
 
 ## Installation
 
-1. Copy the `components/bluesecur` directory into your ESPHome project's
-   `components/` folder, or add it as an external component.
+### Voraussetzungen
 
-2. Add the BlueSecur component to your `configuration.yaml`:
+- ESP32-Board (z. B. `esp32dev`)
+- ESPHome – als Home-Assistant-Add-on **oder** als Standalone-Installation auf
+  dem PC
+- Home Assistant mit ESPHome-Integration
+- BlueSecur-Schlüssel und MAC-Adresse des Antriebs (siehe Schritt 1)
 
-   ```yaml
-   esphome:
-     name: your_garage_name
+### Schritt 1: Schlüssel und MAC-Adresse ermitteln (auf dem PC)
 
-   external_components:
-     - source:
-         type: local
-         path: /path/to/esphome-bluesecure/components
-       components: [bluesecur]
+Dieser Schritt passiert **nicht** auf dem ESP32 und **nicht** in Home Assistant,
+sondern auf dem PC.
 
-   esp32:
-     board: esp32dev
+1. **MAC-Adresse** des Antriebs per BLE-Scan ermitteln (siehe Abschnitt
+   [BLE-Scanning](#ble-scanning-mac-adresse-ermitteln)).
+2. **BlueSecur-Schlüssel** mit dem PC-Skript extrahieren:
 
-   ble_client:
-     - mac_address: !secret bluesecur_mac
-       id: drive_ble
-       auto_connect: false
-
-   bluesecur:
-     id: bluesecur_drive
-     ble_client_id: drive_ble
-     key: !secret bluesecur_key
-     root_id: !secret bluesecur_root_id
-     key_type: !secret bluesecur_key_type
-     address_type: random
-
-     # Optional sensors
-     status_text_sensor: bluesecur_status
-     last_state_sensor: bluesecur_state
-     gate_position_sensor: bluesecur_position
+   ```bash
+   python3 tools/bluesecur_key.py fetch --email DEINE_MAIL --yaml
    ```
 
-3. Configure secrets in `secrets.yaml`:
+   Das Skript gibt ein YAML-Snippet für die `secrets.yaml` aus.
 
-   ```yaml
-   bluesecur_mac: "AA:BB:CC:DD:EE:FF"   # MAC address of the drive (see below)
-   bluesecur_key: "0123456789ABCDEFFEDCBA9876543210"  # 32-byte key (64 hex chars)
-   bluesecur_root_id: "1"                # Root ID (uint16), only for root key type
-   bluesecur_key_type: "root"            # "root", "user", or "otk"
-   bluesecur_user_id: "0"                # Only for user/otk key types
-   bluesecur_valid_from: "0"             # Only for user/otk key types
-   bluesecur_valid_until: "0"            # Only for user/otk key types
-   bluesecur_otk_id: "0"                 # Only for otk key type
-   ```
+### Schritt 2: Firmware-Dateien in den ESPHome-Ordner legen
 
-## BLE Scanning
+Verwende den **ESPHome-Konfigurationsordner**:
 
-To find the MAC address of your drive:
+- **ESPHome-Add-on in Home Assistant:** `/config/esphome/`
+- **Standalone ESPHome:** dein eigener Projektordner (z. B. `~/esphome/`)
 
-1. Use the `ble_scan.yaml` configuration:
+Dorthin kopieren:
+
+```text
+<esphome-konfigurationsordner>/
+├── components/
+│   └── bluesecur/          ← aus diesem Projekt kopieren
+│       ├── bluesecur.cpp
+│       ├── bluesecur.h
+│       └── __init__.py
+├── garagegate.yaml         ← aus diesem Projekt kopieren und anpassen
+└── secrets.yaml            ← neu anlegen (siehe Schritt 3)
+```
+
+> Die Dateien `ble_scan.yaml` und der Ordner `tools/` werden für den normalen
+> Betrieb **nicht** auf dem ESP32 benötigt. `ble_scan.yaml` ist nur ein
+> temporäres Hilfsprojekt zum Ermitteln der MAC-Adresse.
+
+### Schritt 3: `secrets.yaml` anlegen
+
+Im ESPHome-Konfigurationsordner eine `secrets.yaml` anlegen (Vorlage:
+`secrets.yaml.example`):
+
+```yaml
+wifi_ssid: "DEIN_WLAN"
+wifi_password: "DEIN_WLAN_PASSWORT"
+
+bluesecur_mac: "AA:BB:CC:DD:EE:FF"                  # aus Schritt 1
+bluesecur_key: "0123456789ABCDEFFEDCBA9876543210"   # 32 Byte / 64 Hex-Zeichen
+bluesecur_root_id: "1"
+bluesecur_key_type: "root"                          # root, user oder otk
+bluesecur_user_id: "0"                              # nur user/otk
+bluesecur_valid_from: "0"                           # nur user/otk
+bluesecur_valid_until: "0"                          # nur user/otk
+bluesecur_otk_id: "0"                               # nur otk
+```
+
+### Schritt 4: Firmware auf den ESP32 flashen
+
+Die Datei `garagegate.yaml` beschreibt das ESP32-Gerät. Flashen:
+
+- **ESPHome-Add-on:** Gerät in ESPHome auswählen → „Install“ → „Plug into this
+  computer“ (USB) oder „Wirelessly“ (OTA).
+- **Standalone:**
+
+  ```bash
+  esphome run garagegate.yaml
+  ```
+
+Nach dem Flashen verbindet sich der ESP32 mit dem WLAN.
+
+### Schritt 5: Gerät in Home Assistant einbinden
+
+1. Home Assistant meldet das ESPHome-Gerät normalerweise automatisch
+   („Neues Gerät entdeckt“). Andernfalls:
+   **Einstellungen → Geräte & Dienste → Integration hinzufügen → ESPHome**.
+2. Die bereitgestellten Entitäten (Buttons für die Kanäle, Sensoren für
+   Torstatus/-position) erscheinen automatisch.
+3. Optional im Dashboard eine Karte bzw. einen Bereich anlegen.
+
+> **Es wird keine Datei aus diesem Projekt in das Home-Assistant-Verzeichnis
+> kopiert.** Die Anbindung erfolgt vollständig über die ESPHome-Integration.
+
+## BLE-Scanning (MAC-Adresse ermitteln)
+
+Zum Ermitteln der MAC-Adresse des Antriebs:
+
+1. Die Datei `ble_scan.yaml` verwenden (temporäres Hilfsprojekt):
+
    ```yaml
    esphome:
      name: bluesecur-scan
@@ -124,26 +191,30 @@ To find the MAC address of your drive:
            }
    ```
 
-2. Flash and monitor the output. The drive will appear as:
+2. Flashen und die Logs beobachten. Der Antrieb erscheint als:
    `BlueSecur gefunden: XX:XX:XX:XX:XX:XX, Adresstyp 1 (random), RSSI -xx dBm`
 
-3. Copy the MAC address to `secrets.yaml` as `bluesecur_mac`.
+3. Die MAC-Adresse als `bluesecur_mac` in die `secrets.yaml` übernehmen.
 
-## Channel Commands
+> Hinweis: `ble_scan.yaml` ist nur zum Ermitteln der MAC gedacht. Für den
+> späteren Betrieb wird die Firmware aus `garagegate.yaml` geflasht.
 
-The component supports 6 channels. Refer to the Hörmann app for your specific
-drive's channel mapping:
+## Kanalbefehle
 
-| Channel | Typical Function (SupraMatic 4) |
-|---------|----------------------------------|
-| 1       | Impuls (trigger)                 |
-| 2       | Licht (light)                    |
-| 3       | Teil-Auf (partial open)          |
-| 4       | Auf (open)                       |
-| 5       | Zu (close)                       |
-| 6       | Lüftungsposition (vent position) |
+Die Komponente unterstützt 6 Kanäle. Die genaue Belegung entnimm der
+Hörmann-App für deinen Antrieb:
 
-Usage in Home Assistant templates:
+| Kanal | Typische Funktion (SupraMatic 4) |
+|-------|-----------------------------------|
+| 1     | Impuls (Trigger)                  |
+| 2     | Licht                             |
+| 3     | Teil-Auf (teilweise öffnen)       |
+| 4     | Auf (öffnen)                      |
+| 5     | Zu (schließen)                    |
+| 6     | Lüftungsposition                  |
+
+Beispiel für einen Button in der ESPHome-Konfiguration (`garagegate.yaml`); der
+Button erscheint anschließend automatisch in Home Assistant:
 
 ```yaml
 button:
@@ -153,100 +224,112 @@ button:
       - lambda: 'id(bluesecur_drive).send_channel(1);'
 ```
 
-## Configuration Options
+## Konfigurationsoptionen
 
-| Option | Description | Required |
-|--------|-------------|----------|
-| `key` | 32-byte key (64 hex characters) | Yes |
-| `key_type` | "root", "user", or "otk" (default: "root") | No |
-| `root_id` | Root ID (uint16), required for root key type | Yes (if root) |
-| `user_id` | User ID (uint8), required for user key type | No (default: 0) |
-| `valid_from` | Validity start (Unix timestamp), required for user/otk | No (default: 0) |
-| `valid_until` | Validity end (Unix timestamp), required for user/otk | No (default: 0) |
-| `otk_id` | One-Time Key ID (uint16), required for otk key type | No (default: 0) |
-| `address_type` | BLE address type: "public", "random", "rpa_public", "rpa_random" (default: "random") | No |
-| `ble_client_id` | ID of the ble_client component | Yes |
-| `status_text_sensor` | Optional text sensor for status messages | No |
-| `last_state_sensor` | Optional sensor for raw gate state | No |
-| `gate_state_text_sensor` | Optional text sensor for gate state text | No |
-| `gate_position_sensor` | Optional sensor for gate opening progress (%) | No |
+| Option | Beschreibung | Erforderlich |
+|--------|--------------|--------------|
+| `key` | 32-Byte-Schlüssel (64 Hex-Zeichen) | Ja |
+| `key_type` | „root“, „user“ oder „otk“ (Standard: „root“) | Nein |
+| `root_id` | Root-ID (uint16), erforderlich für Root-Key | Ja (bei root) |
+| `user_id` | User-ID (uint8), erforderlich für User-Key | Nein (Standard: 0) |
+| `valid_from` | Gültig ab (Unix-Zeitstempel), für user/otk | Nein (Standard: 0) |
+| `valid_until` | Gültig bis (Unix-Zeitstempel), für user/otk | Nein (Standard: 0) |
+| `otk_id` | One-Time-Key-ID (uint16), für otk | Nein (Standard: 0) |
+| `address_type` | BLE-Adresstyp: „public“, „random“, „rpa_public“, „rpa_random“ (Standard: „random“) | Nein |
+| `ble_client_id` | ID der `ble_client`-Komponente | Ja |
+| `status_text_sensor` | Optionaler Text-Sensor für Statusmeldungen | Nein |
+| `last_state_sensor` | Optionaler Sensor für den Roh-Torstatus | Nein |
+| `gate_state_text_sensor` | Optionaler Text-Sensor für den Torstatus | Nein |
+| `gate_position_sensor` | Optionaler Sensor für den Öffnungsfortschritt (%) | Nein |
 
-## Protocol Summary
+## Protokoll-Übersicht
 
-The BlueSecur/BlueConnect protocol over BLE:
+Das BlueSecur-/BlueConnect-Protokoll über BLE:
 
-1. **Discovery**: Advertisements with company ID 0x07B4 (or legacy 0x0059)
-   contain manufacturer data split across advertising packet and scan response.
+1. **Erkennung**: Werbedaten mit Company-ID 0x07B4 (oder Legacy 0x0059)
+   enthalten Herstellerdaten, die auf Werbepaket und Scan-Response aufgeteilt
+   sind.
 
-2. **Connection**: GATT Client connects to:
-   - Service UUID: `669a9001-0008-968f-e311-6050405558b3`
-   - RX characteristic: `669a900a-0008-968f-e311-6050405558b3` (notify)
-   - TX characteristic: `669a900c-0008-968f-e311-6050405558b3` (write)
+2. **Verbindung**: Der GATT-Client verbindet sich mit:
+   - Service-UUID: `669a9001-0008-968f-e311-6050405558b3`
+   - RX-Charakteristik: `669a900a-0008-968f-e311-6050405558b3` (Notify)
+   - TX-Charakteristik: `669a900c-0008-968f-e311-6050405558b3` (Write)
 
-3. **Authentication**:
-   - Device sends a challenge (8 bytes) upon connection
-   - Commands are built with: IO-ID (0x01), Root-ID, Command, payload,
-     and HMAC-SHA256 signature
-   - The key is used to compute the HMAC over the signed payload + challenge
+3. **Authentifizierung**:
+   - Der Antrieb sendet beim Verbindungsaufbau eine Challenge (8 Byte).
+   - Befehle bestehen aus: IO-ID (0x01), Root-ID, Command, Payload und einer
+     HMAC-SHA256-Signatur.
+   - Der Schlüssel wird zur HMAC-Berechnung über Signed-Payload + Challenge
+     verwendet.
 
-4. **Command Format** (per channel):
+4. **Befehlsformat** (pro Kanal):
    ```
    01                          # IO-ID (BlueConnect)
-   uint16 LE                   # Total length from IO-ID (3 + signed_frame)
+   uint16 LE                   # Gesamtlänge ab IO-ID (3 + signed_frame)
    uint16 LE                   # Root-ID
-   uint16 LE                   # Command (0x0011..0x0016, +0x0100 for user/otk)
-   uint16 LE                   # Length of signed_frame (6 + payload + 32)
-   payload                     # Varies by key type (timestamp/user_id/validity/otk_id)
-   HMAC-SHA256(key, signed_payload || challenge)  # 32 bytes
+   uint16 LE                   # Command (0x0011..0x0016, +0x0100 für user/otk)
+   uint16 LE                   # Länge von signed_frame (6 + Payload + 32)
+   payload                     # je nach Schlüsseltyp (Zeit/user_id/Gültigkeit/otk_id)
+   HMAC-SHA256(key, signed_payload || challenge)  # 32 Byte
    ```
 
-5. **Notifications**: After command, listen for gate state notifications
-   (type 0x0001) on the RX characteristic.
+5. **Notifications**: Nach dem Befehl auf Torstatus-Notifications (Typ 0x0001)
+   auf der RX-Charakteristik warten.
 
-## troubleshooting
+## Fehlerbehebung
 
-- **Connection fails with GATT 133 / HCI 0x3E**: Change `address_type` from
-  "random" to "public" (default is "random" as drives typically use random
-  static addresses).
+- **Verbindung schlägt fehl mit GATT 133 / HCI 0x3E**: `address_type` von
+  „random“ auf „public“ ändern (Standard ist „random“, da Antriebe meist eine
+  zufällige statische Adresse verwenden).
 
-- **Drive rejects command with IMPULS_INVALID_CLOCK**: Ensure the ESP32 has
-  valid time (via SNTP or Home Assistant time sync).
+- **Antrieb lehnt Befehl mit IMPULS_INVALID_CLOCK ab**: Sicherstellen, dass der
+  ESP32 eine gültige Zeit hat (per SNTP oder Home-Assistant-Zeitsynchronisation).
 
-- **No gate state data**: Verify the drive is advertising and the MAC address
-  is correct. Some drives split the 23-byte payload across advertising and
-  scan response packets.
+- **Keine Torstatus-Daten**: Prüfen, ob der Antrieb wirbt und die MAC-Adresse
+  korrekt ist. Manche Antriebe teilen die 23-Byte-Nutzlast auf Werbepaket und
+  Scan-Response auf.
 
-- **Key invalid**: The key must be exactly 32 bytes (64 hex characters).
-  Use `tools/bluesecur_key.py` to extract from a cloud backup or SQLite
-  database if needed.
+- **Schlüssel ungültig**: Der Schlüssel muss exakt 32 Byte (64 Hex-Zeichen)
+  lang sein. Bei Bedarf mit `tools/bluesecur_key.py` aus Cloud-Backup oder
+  SQLite-Datenbank extrahieren.
 
-## External Components
+## Externe Komponente
 
-This project uses an external `bluesecur` component located in the `components/`
-directory. The component is loaded locally and does not require any online
-services beyond the initial key extraction (which uses the official BlueSecur
-cloud API or a local SQLite database).
+Dieses Projekt verwendet die externe Komponente `bluesecur` im Ordner
+`components/`. Sie wird lokal geladen und benötigt außer der einmaligen
+Schlüssel-Extraktion (offizielle BlueSecur-Cloud-API oder lokale
+SQLite-Datenbank) keine Online-Dienste.
 
 ## Screenshot
 
-Unten sehen Sie einen Screenshot der Home Assistant Benutzeroberfläche, der die BlueSecur-Steuerungen und -Sensoren zeigt, nachdem der ESP32 installiert und mit Home Assistant verbunden wurde.
+Unten sehen Sie einen Screenshot der Home-Assistant-Benutzeroberfläche, der die
+BlueSecur-Steuerungen und -Sensoren zeigt, nachdem der ESP32 installiert und mit
+Home Assistant verbunden wurde.
 
 ![BlueSecur Home Assistant Screenshot](ha-view.png)
 
-*Das Bild wurde vom Projektmaintainer hochgeladen und zeigt typische Konfigurationen mit Template-Buttons für die Kanäle sowie Sensoren für Torstatus, -position und BLE-Verbindungsstatus.*
+*Das Bild wurde vom Projektmaintainer hochgeladen und zeigt typische
+Konfigurationen mit Template-Buttons für die Kanäle sowie Sensoren für
+Torstatus, -position und BLE-Verbindungsstatus.*
 
+## Haftungsausschluss
 
-## Disclaimer
+Die Nutzung dieser Software erfolgt auf eigene Gefahr.
 
-Use of this software is at your own risk.
+Dieses Projekt ist ein inoffizielles, privates Open-Source-Projekt. Es steht in
+keiner Verbindung zur Hörmann GmbH oder deren Rechtsnachfolgern und wird von
+diesen weder unterstützt noch autorisiert.
 
-This project is an unofficial, private open-source project. It is not affiliated with Hörmann GmbH or its legal successors, and it is neither supported nor authorized by them.
+Die Software wird ohne jegliche Gewährleistung bereitgestellt, weder
+ausdrücklich noch stillschweigend. Dies umfasst insbesondere keine Zusicherung
+der Funktionsfähigkeit, der Eignung für einen bestimmten Zweck oder der
+Fehlerfreiheit.
 
-The software is provided without warranty of any kind, either express or implied. This includes, in particular, any warranty of functionality, fitness for a particular purpose, or freedom from errors.
+Die Autoren und Mitwirkenden übernehmen keine Haftung für Schäden, die direkt
+oder indirekt aus der Nutzung dieser Software entstehen. Dies umfasst unter
+anderem:
 
-The authors and contributors accept no liability for any damages arising directly or indirectly from the use of this software. This includes, but is not limited to:
-
-- Damage to the hardware
-- Loss of warranty or guarantee claims against the manufacturer or installer
-- Loss of yield or other consequential damages
-
+- Schäden an der Hardware
+- Verlust von Gewährleistungs- oder Garantieansprüchen gegenüber dem Hersteller
+  oder Installateur
+- Verlust von Erträgen oder sonstige Folgeschäden
